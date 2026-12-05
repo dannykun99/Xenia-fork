@@ -1,0 +1,54 @@
+name: Sync fork with upstream
+on:
+  schedule:
+    - cron: '37 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths: ['.github/workflows/convergence-sync-upstream.yml']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: convergence-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'dannykun99/Xenia-fork'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          submodules: false
+      - name: Import upstream commits while preserving local work
+        shell: bash
+        env:
+          BRANCH: master
+          SYNC_FILE: .github/workflows/convergence-sync-upstream.yml
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --no-recurse-submodules https://github.com/xenia-project/xenia.git "refs/heads/$BRANCH"
+          upstream=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            echo "Already includes upstream $upstream." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          base=$(git merge-base HEAD "$upstream")
+          if ! git diff --quiet "$base" HEAD -- . ":(exclude)$SYNC_FILE"; then
+            echo "::error::Local changes diverge from upstream. Manual review required."
+            exit 1
+          fi
+          if ! git diff --quiet "$base" "$upstream" -- "$SYNC_FILE"; then
+            echo "::error::Upstream changed the local sync workflow path. Manual review required."
+            exit 1
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --no-edit "$upstream"
+          git push origin "HEAD:refs/heads/$BRANCH"
+          echo "Imported upstream $upstream." >> "$GITHUB_STEP_SUMMARY"
